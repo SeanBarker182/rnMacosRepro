@@ -1,97 +1,148 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# React Native macOS — New Architecture Repro
 
-# Getting Started
+This repo demonstrates **three regressions on macOS when the New Architecture (Fabric) is enabled** in React Native:
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+1. **Animated + `useNativeDriver: true`** → animation **does not run**.
+2. **Borders** → single‑sided or **unequal per‑side `border*Width` values don’t render**.
+3. **`TouchableOpacity`** → **no pressed opacity effect** (ignores `activeOpacity`).
 
-## Step 1: Start Metro
+The examples live in `App.tsx` with side‑by‑side controls to observe the difference.
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+---
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+## Environment
 
-```sh
-# Using npm
-npm start
+From `package.json`:
 
-# OR using Yarn
-yarn start
+```json
+{
+  "react": "19.0.0",
+  "react-native": "0.78.3",
+  "react-native-macos": "^0.78.6",
+  "engines": {"node": ">=18"}
+}
 ```
 
-## Step 2: Build and run your app
+> Tested with Xcode 16.x on macOS 15.x (Sequoia). See individual issues for exact versions.
 
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
+---
 
-### Android
+## Reproduced Issues
 
-```sh
-# Using npm
-npm run android
+### 1) Animated with `useNativeDriver: true` doesn’t animate (Fabric only)
 
-# OR using Yarn
-yarn android
+**Expected:** Both boxes fade their `opacity`.
+
+**Actual (New Arch / Fabric on macOS):** Only the red box (driver **off**) fades; the blue box (driver **on**) remains static.
+
+```tsx
+// Snippet from <NativeDriverBox />
+Animated.timing(fadeValueAnimDriver, {
+  toValue: fadeBoxAnimDriver ? 0.2 : 1,
+  duration: 1000,
+  useNativeDriver: true, // ← does not animate under Fabric on macOS
+}).start();
 ```
 
-### iOS
+**How to see it:** run the app in **New Architecture** (see instructions below), press the two **Fade** buttons.
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+---
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+### 2) Borders disappear unless all sides use the same width
 
-```sh
-bundle install
+**Expected:** Single‑sided borders (e.g., `borderBottomWidth`) and mixed per‑side widths should render normally.
+
+**Actual (Fabric on macOS):**
+
+- `borderBottomWidth: 2` → no border shown.
+- `borderWidth: 2, borderLeftWidth: 0` → no border.
+- All four sides `2` → renders.
+- Any side differs (e.g., top `1`, others `2`) → no border.
+
+```tsx
+// Snippets from <BorderWidthBox />
+<View style={[styles.borderWidthBox, {borderBottomWidth: 2}]} />
+<View style={[styles.borderWidthBox, {borderWidth: 2, borderLeftWidth: 0}]} />
+<View style={[styles.borderWidthBox, {borderTopWidth: 1, borderRightWidth: 2, borderBottomWidth: 2, borderLeftWidth: 2}]} />
 ```
 
-Then, and every time you update your native dependencies, run:
+---
 
-```sh
-bundle exec pod install
+### 3) `TouchableOpacity` ignores pressed opacity (no `activeOpacity` effect)
+
+**Expected:** Button dims on press; `activeOpacity` customizes the pressed opacity.
+
+**Actual (Fabric on macOS):**
+
+- Default `TouchableOpacity` and one with `activeOpacity={0.5}` both show **no dimming** on press.
+
+```tsx
+<TouchableOpacity style={styles.button} onPress={...} />
+<TouchableOpacity style={styles.button} activeOpacity={0.5} onPress={...} />
 ```
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+---
 
-```sh
-# Using npm
-npm run ios
+## Run the app
 
-# OR using Yarn
-yarn ios
+### Install
+
+```bash
+# From repo root
+npm install
 ```
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+### Run with **Legacy Architecture** (Paper)
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+```bash
+# Reinstall pods with Legacy Arch
+npm run pod:legacy:arc
 
-## Step 3: Modify your app
+# Launch the macOS app (Legacy Arch)
+npm run macos:legacy:arc
+```
 
-Now that you have successfully run the app, let's make changes!
+### Run with **New Architecture** (Fabric)
 
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
+```bash
+# Reinstall pods with New Arch (enables Fabric/codegen, etc.)
+npm run pod:new:arc
 
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
+# Launch the macOS app (New Arch)
+npm run macos:new:arc
+```
 
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
+> **Tip:** When switching between architectures, the safest flow is: **close Xcode**, stop Metro, reinstall pods for the target arch, **clean build outputs**, then run.
 
-## Congratulations! :tada:
+## Scripts reference
 
-You've successfully run and modified your React Native App. :partying_face:
+From `package.json`:
 
-### Now what?
+```json
+{
+  "macos:new:arc": "REACT_NATIVE_PATH=./node_modules/react-native-macos RCT_SCRIPT_RN_DIR=$REACT_NATIVE_PATH RCT_NEW_ARCH_ENABLED=1 node ./node_modules/react-native-macos/local-cli/cli.js run-macos",
+  "pod:new:arc": "RCT_NEW_ARCH_ENABLED=1 pod install --project-directory=macos",
+  "macos:legacy:arc": "REACT_NATIVE_PATH=./node_modules/react-native-macos RCT_SCRIPT_RN_DIR=$REACT_NATIVE_PATH RCT_NEW_ARCH_ENABLED=0 node ./node_modules/react-native-macos/local-cli/cli.js run-macos",
+  "pod:legacy:arc": "RCT_NEW_ARCH_ENABLED=0 pod install --project-directory=macos"
+}
+```
 
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
+> **Important:** Always re‑run the matching `pod:*` script when switching architectures so CocoaPods generates the correct configuration for Fabric/Legacy.
 
-# Troubleshooting
+---
 
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
+## Notes & Workarounds
 
-# Learn More
+- **Borders:** As a temporary workaround, avoid mixed per‑side widths or simulate borders using nested/wrapper views.
+- **Opacity feedback:** Consider `Pressable` with a custom `style={({pressed}) => ...}` that reduces opacity on press.
+- **Animated:** For simple opacity changes, use the non‑native driver until this is addressed.
 
-To learn more about React Native, take a look at the following resources:
+---
 
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+## Related issues
+
+- Animated + native driver not animating (macOS, New Arch): [#2661](https://github.com/microsoft/react-native-macos/issues/2661)
+- Borders not rendering with single/mixed per‑side widths (macOS, New Arch): [#2662](https://github.com/microsoft/react-native-macos/issues/2662)
+- `TouchableOpacity` pressed opacity ignored (macOS, New Arch): [#2663](https://github.com/microsoft/react-native-macos/issues/2663)
+
+---
